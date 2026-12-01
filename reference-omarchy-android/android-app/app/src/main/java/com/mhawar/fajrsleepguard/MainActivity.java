@@ -57,14 +57,11 @@ public class MainActivity extends Activity {
             startActivity(i);
         });
 
-        addBtn(layout, "2. Enable Accessibility Guard", v ->
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-
-        addBtn(layout, "3. Allow Display Over Other Apps", v ->
+        addBtn(layout, "2. Allow Display Over Other Apps", v ->
                 startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         Uri.parse("package:" + getPackageName()))));
 
-        addBtn(layout, "4. Ignore Battery Optimizations", v ->
+        addBtn(layout, "3. Ignore Battery Optimizations", v ->
                 startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                         Uri.parse("package:" + getPackageName()))));
 
@@ -104,7 +101,6 @@ public class MainActivity extends Activity {
 
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
         boolean adminOk = dpm != null && dpm.isAdminActive(new ComponentName(this, SleepDeviceAdminReceiver.class));
-        boolean accOk = SleepAccessibilityService.getInstance() != null;
         boolean overlayOk = Settings.canDrawOverlays(this);
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         boolean batteryOk = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
@@ -122,7 +118,6 @@ public class MainActivity extends Activity {
             sb.append("Loaded windows: ").append(all.size()).append("\n\n");
         }
         sb.append("Device Admin: ").append(adminOk ? "ENABLED" : "needed").append("\n")
-          .append("Accessibility Guard: ").append(accOk ? "ENABLED" : "needed").append("\n")
           .append("Overlay Permission: ").append(overlayOk ? "ENABLED" : "needed").append("\n")
           .append("Battery Unrestricted: ").append(batteryOk ? "ENABLED" : "needed");
         statusView.setText(sb.toString());

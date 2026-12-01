@@ -46,11 +46,6 @@ public final class LockController {
                 return true;
             }
         } catch (Exception ignored) {}
-
-        SleepAccessibilityService acc = SleepAccessibilityService.getInstance();
-        if (acc != null) {
-            return acc.lockScreenGlobal();
-        }
         return false;
     }
 }
