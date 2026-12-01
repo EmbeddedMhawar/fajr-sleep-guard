@@ -7,12 +7,14 @@
     "new-conversation",
     "--model=gemini-4-hydrogen-medium",
     "--",
-    "Run `fajr-sleep-sync` to pull the latest Zepp Life sleep data over ADB, recalculate tonight's adaptive Isha-to-Fajr bedtime lock and Fajr - 10 min wake schedule, and push the updated schedule to the Android app; then run `fajr-sleep-status` and summarize today's sleep record and tonight's lock/wake times."
+    "Read the fajr-sleep-guard skill (/home/mhawar/.gemini/config/skills/fajr-sleep-guard/SKILL.md) and execute Mode A (Daily Fresh-Wake Optimization). Specifically: (1) run `fajr-sleep-sync --sync-only` to pull the latest Zepp Life sleep data and prayer bounds (falling back to `--no-zepp` if the phone is unreachable); (2) inspect `/home/mhawar/.local/share/fajr-sleep-guard/sleep_history.json` to verify personal optimal duration, recent circadian onset/wake trend, sleep debt, and deep/REM quality; (3) choose tonight's optimal `sleep` and tomorrow's `wake` times (24h HH:MM) to wake up fresh while smoothly shifting toward `Fajr - 10 min` within Isha-to-Fajr bounds; (4) apply and push the schedule with `fajr-sleep-sync --no-zepp --sleep <HH:MM> --wake <HH:MM>`; and (5) verify with `fajr-sleep-status` and summarize today's sleep plus tonight's Lock, Sleep, and Wake times."
   ],
-  "description": "Every day at 10:30 AM (Africa/Casablanca), syncs Zepp Life sleep data over ADB, recalculates tonight's adaptive Isha-to-Fajr bedtime and Fajr - 10m wake time, and pushes the schedule to the Android companion app.",
+  "description": "Every day at 10:30 AM (Africa/Casablanca), runs the fajr-sleep-guard skill to sync Zepp Life data, optimize tonight's lock/sleep/wake schedule from personal sleep quality data, and push it to PC and Android.",
   "display_name": "Daily Fajr Sleep Sync",
   "agent_permissions": {
     "access_grants": [
+      "read_file(/home/mhawar/.gemini/config/skills/fajr-sleep-guard)",
+      "read_file(/home/mhawar/.local/share/fajr-sleep-guard)",
       "command(fajr-sleep-sync)",
       "command(fajr-sleep-status)"
     ]

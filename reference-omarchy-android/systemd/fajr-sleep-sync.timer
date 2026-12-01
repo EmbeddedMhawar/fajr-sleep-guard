@@ -1,8 +1,8 @@
 [Unit]
-Description=Run Fajr Sleep Guard Zepp Life Sync daily at 10:30 AM
+Description=Pull Zepp Life sleep data daily at 10:25 AM before Skill optimization
 
 [Timer]
-OnCalendar=*-*-* 10:30:00
+OnCalendar=*-*-* 10:25:00
 Persistent=true
 
 [Install]

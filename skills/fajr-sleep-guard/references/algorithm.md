@@ -15,7 +15,7 @@
   "pre_sleep_lock_min": 60,
   "max_target_sleep_min": 510,
   "min_target_sleep_min": 360,
-  "max_daily_shift_min": 30,
+  "max_daily_shift_min": 25,
   "emergency": {
     "ratio": 1.0,
     "min_hold_sec": 3,
@@ -41,16 +41,17 @@ Every parameter above is editable anytime in `config.json`.
 
 Given tonight's `isha_dt` and tomorrow morning's `fajr_dt`:
 
-1. **Ideal Target Wake Time:**
-   `ideal_wake = fajr_dt - timedelta(minutes=wake_offset_before_fajr_min)`
-2. **Adaptive Gradual Wake Shift (from Zepp / Sleep Data):**
-   - Take the last `7` normal nights (`sleep_duration_min >= 240`) from `sleep_history.json` and anchor `wake_anchor` to yesterday's wake time (falling back to the 7-day median if yesterday was a `>2h` outlier).
-   - If `wake_anchor <= ideal_wake`: `wake_dt = ideal_wake`.
-   - Else: `wake_dt = max(ideal_wake, wake_anchor - timedelta(minutes=max_daily_shift_min))` (`-30 min/day`).
-3. **Desired Sleep & 1-Hour Pre-Sleep Lock (Maximize Isha-to-Fajr Sleep):**
+1. **Personal Optimal Sleep Duration (`optimal_sleep_min`):**
+   - Compute median duration across the user's highest-scoring nights (`sleep_score >= 95` if `>= 5` nights exist, else `>= 90`), clamped to `[min_target_sleep_min, max_target_sleep_min]`.
+2. **Ideal Converged Target:**
+   - `ideal_wake = fajr_dt - timedelta(minutes=wake_offset_before_fajr_min)`
    - `earliest_after_isha = isha_dt + timedelta(minutes=isha_wind_down_min)`
-   - `desired_sleep = max(earliest_after_isha, wake_dt - timedelta(minutes=max_target_sleep_min))`
-   - `lock_at = max(earliest_after_isha, desired_sleep - timedelta(minutes=pre_sleep_lock_min))` (locks screens **1 hour before desired sleep time**, never earlier than `Isha + 30 min`).
+   - `ideal_sleep = max(earliest_after_isha, ideal_wake - timedelta(minutes=optimal_sleep_min))`
+3. **Circadian-Coupled Tonight Window (Skill Agent or Fallback):**
+   - Anchor `bed_anchor` to the median `bedtime` of the last `5` normal nights (`sleep_duration_min >= 240`).
+   - Step `desired_sleep` earlier by `<= max_daily_shift_min` (`25 min/day`) toward `ideal_sleep` (the daily Skill agent may refine this based on sleep debt, deep/REM recovery, and score trends).
+   - Set `wake_dt = max(ideal_wake, desired_sleep + timedelta(minutes=optimal_sleep_min))` so sleep duration stays near the user's fresh-wake optimum.
+   - Set `lock_at = max(earliest_after_isha, desired_sleep - timedelta(minutes=pre_sleep_lock_min))`.
 4. **Output (`schedule.json`):**
    ```json
    {

@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Sync Zepp Life sleep data, recompute Fajr sleep schedule, and push to Android."""
+"""Sync Zepp Life sleep data, inspect profile, or apply an optimal schedule."""
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import subprocess
 import sys
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent.parent / "reference-omarchy-android"
 sys.path.insert(0, str(ROOT))
 
-from fajr_sleep_guard.config import CONFIG_PATH, SCHEDULE_PATH, load_config  # noqa: E402
-from fajr_sleep_guard.scheduler import generate_schedule  # noqa: E402
+from fajr_sleep_guard.config import CONFIG_PATH, HISTORY_PATH, SCHEDULE_PATH, load_config, load_json  # noqa: E402
+from fajr_sleep_guard.prayer import ensure_prayer_cache, get_day_prayers  # noqa: E402
+from fajr_sleep_guard.scheduler import compute_personal_sleep_profile, generate_schedule  # noqa: E402
 from fajr_sleep_guard.zepp_sync import ensure_adb_target, seed_history_from_file, sync_zepp_sleep  # noqa: E402
 
 
@@ -33,13 +36,54 @@ def push_to_android(target: str, pkg: str) -> bool:
     return r1.returncode == 0 and r2.returncode == 0
 
 
+def print_context_summary(cfg: dict) -> None:
+    tz = ZoneInfo(cfg.get("timezone", "Africa/Casablanca"))
+    today = dt.datetime.now(tz).date()
+    cache = ensure_prayer_cache(cfg, days_ahead=30)
+    p_tonight = get_day_prayers(today, cfg, cache)
+    p_morning = get_day_prayers(today + dt.timedelta(days=1), cfg, cache)
+    history = load_json(HISTORY_PATH, default=[])
+    profile = compute_personal_sleep_profile(history if isinstance(history, list) else [], cfg)
+
+    recent = [
+        {
+            "date": r.get("date"),
+            "bedtime": r.get("bedtime"),
+            "wake_time": r.get("wake_time"),
+            "duration": r.get("sleep_duration"),
+            "duration_min": r.get("sleep_duration_min"),
+            "score": r.get("sleep_score"),
+            "deep_pct": r.get("deep_sleep_pct"),
+            "rem_pct": r.get("rem_pct"),
+            "awake_min": r.get("awake_min"),
+        }
+        for r in (history[:7] if isinstance(history, list) else [])
+    ]
+    summary = {
+        "today": today.strftime("%Y-%m-%d"),
+        "isha_tonight": p_tonight["isha"].isoformat(),
+        "earliest_lock_after_isha": (p_tonight["isha"] + dt.timedelta(minutes=int(cfg.get("isha_wind_down_min", 30)))).isoformat(),
+        "fajr_tomorrow": p_morning["fajr"].isoformat(),
+        "ideal_wake_before_fajr": (p_morning["fajr"] - dt.timedelta(minutes=int(cfg.get("wake_offset_before_fajr_min", 10)))).isoformat(),
+        "personal_profile": profile,
+        "recent_7_nights": recent,
+    }
+    print(json.dumps(summary, indent=2))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Sync Zepp Life sleep data and update Fajr sleep schedule.")
     ap.add_argument("--seed", type=Path, help="Optional JSON file of historical sleep records to seed.")
+    ap.add_argument("--sync-only", action="store_true", help="Pull Zepp Life data & print analysis JSON without modifying schedule.json.")
+    ap.add_argument("--sleep", help="Explicit desired sleep time for tonight (HH:MM, 24h) chosen by skill optimization.")
+    ap.add_argument("--wake", help="Explicit wake time for tomorrow morning (HH:MM, 24h) chosen by skill optimization.")
     ap.add_argument("--no-zepp", action="store_true", help="Skip live Zepp Life UI sync.")
     ap.add_argument("--no-push", action="store_true", help="Skip pushing schedule.json to Android.")
     ap.add_argument("--timeout", type=int, default=20, help="ADB Wi-Fi ensure timeout in seconds.")
     args = ap.parse_args()
+
+    if bool(args.sleep) != bool(args.wake):
+        ap.error("--sleep and --wake must be provided together.")
 
     cfg = load_config()
     if args.seed and args.seed.exists():
@@ -47,23 +91,27 @@ def main() -> int:
         print(f"Seeded sleep history: {n} total days.")
 
     target = None
-    if not args.no_zepp or not args.no_push:
+    if not args.no_zepp or (not args.no_push and not args.sync_only):
         target = ensure_adb_target(cfg.get("adb_serial", "any"), timeout=args.timeout)
 
     if not args.no_zepp:
         if target:
             try:
                 recs = sync_zepp_sleep(target)
-                print(f"Zepp Life synced ({len(recs)} total days in history).")
+                print(f"Zepp Life synced ({len(recs)} total days in history).", file=sys.stderr)
             except Exception as exc:
                 print(f"Warning: Zepp Life sync skipped ({exc})", file=sys.stderr)
         else:
-            print("Warning: No ADB device reachable; computing schedule from existing history.", file=sys.stderr)
+            print("Warning: No ADB device reachable; using existing history.", file=sys.stderr)
 
-    sched = generate_schedule(cfg)
+    if args.sync_only:
+        print_context_summary(cfg)
+        return 0
+
+    sched = generate_schedule(cfg, tonight_sleep_hhmm=args.sleep, tonight_wake_hhmm=args.wake)
     t = sched["tonight"]
     print(
-        f"Tonight ({t['night_of']}): Isha={t['isha'][11:16]} | "
+        f"Tonight ({t['night_of']} [{t['source']}]): Isha={t['isha'][11:16]} | "
         f"Lock={t['bedtime'][11:16]} (1h before sleep {t['desired_sleep_at'][11:16]}, ideal lock={t['ideal_bedtime'][11:16]}) | "
         f"Wake={t['wake_at'][11:16]} (Fajr={t['fajr'][11:16]}) | "
         f"Expected sleep={t['expected_sleep_min']}m | Converge={sched['days_to_converge_est']}d"
