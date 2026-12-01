@@ -82,6 +82,7 @@ public class SleepGuardService extends Service {
     }
 
     private void enforceIfNeeded() {
+        SleepScheduleStore.syncFromExternalFiles(this);
         if (!LockController.shouldEnforceLock(this)) return;
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null && pm.isInteractive() && !LockActivity.isActive) {

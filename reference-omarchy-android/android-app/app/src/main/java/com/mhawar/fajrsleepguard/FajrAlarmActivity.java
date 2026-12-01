@@ -3,6 +3,7 @@ package com.mhawar.fajrsleepguard;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
@@ -43,22 +44,28 @@ public class FajrAlarmActivity extends Activity {
         title.setGravity(Gravity.CENTER);
 
         TextView sub = new TextView(this);
-        sub.setText("10 minutes before Fajr");
+        sub.setText("Confirm to get 30s, then 1h screen-free morning");
         sub.setTextColor(Color.parseColor("#888888"));
-        sub.setTextSize(15f);
+        sub.setTextSize(14f);
         sub.setGravity(Gravity.CENTER);
         sub.setPadding(0, 16, 0, 64);
 
-        Button dismiss = new Button(this);
-        dismiss.setText("Dismiss");
-        dismiss.setAllCaps(false);
-        dismiss.setTextSize(18f);
-        dismiss.setPadding(80, 40, 80, 40);
-        dismiss.setOnClickListener(v -> stopAndFinish());
+        Button wakeBtn = new Button(this);
+        wakeBtn.setText("I have woken up");
+        wakeBtn.setAllCaps(false);
+        wakeBtn.setTextColor(Color.WHITE);
+        wakeBtn.setTextSize(18f);
+        wakeBtn.setPadding(80, 44, 80, 44);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#181818"));
+        bg.setStroke(2, Color.parseColor("#444444"));
+        bg.setCornerRadius(999f);
+        wakeBtn.setBackground(bg);
+        wakeBtn.setOnClickListener(v -> confirmWakeAndFinish());
 
         root.addView(title);
         root.addView(sub);
-        root.addView(dismiss);
+        root.addView(wakeBtn);
         setContentView(root);
 
         startAlarmSound();
@@ -86,26 +93,31 @@ public class FajrAlarmActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    private void stopAndFinish() {
+    private void stopSound() {
         if (ringtone != null) {
             try { ringtone.stop(); } catch (Exception ignored) {}
         }
         if (vibrator != null) {
             try { vibrator.cancel(); } catch (Exception ignored) {}
         }
+    }
+
+    private void confirmWakeAndFinish() {
+        stopSound();
+        SleepScheduleStore.confirmWokenUp(this);
         SleepScheduleStore.setAlarmRinging(this, false);
         SleepGuardService.scheduleNextFajrAlarm(this);
         finish();
     }
 
     @Override
+    public void onBackPressed() {
+        // Require tapping "I have woken up"
+    }
+
+    @Override
     protected void onDestroy() {
-        if (ringtone != null) {
-            try { ringtone.stop(); } catch (Exception ignored) {}
-        }
-        if (vibrator != null) {
-            try { vibrator.cancel(); } catch (Exception ignored) {}
-        }
+        stopSound();
         SleepScheduleStore.setAlarmRinging(this, false);
         super.onDestroy();
     }

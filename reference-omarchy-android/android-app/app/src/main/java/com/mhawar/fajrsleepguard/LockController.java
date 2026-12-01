@@ -22,10 +22,7 @@ public final class LockController {
         if (SleepScheduleStore.isAlarmRinging(ctx)) return false;
         if (isInPhoneCall(ctx)) return false;
         long now = System.currentTimeMillis();
-        SleepScheduleStore.NightWindow w = SleepScheduleStore.getActiveWindow(ctx, now);
-        if (w == null) return false;
-        SleepScheduleStore.EmergencyConfig em = SleepScheduleStore.getEmergencyConfig(ctx);
-        return !SleepScheduleStore.isInEmergencyUnlock(ctx, w.nightOf, now, em.maxUsesPerNight);
+        return SleepScheduleStore.isLockActive(ctx, now);
     }
 
     public static void showLockScreen(Context ctx) {

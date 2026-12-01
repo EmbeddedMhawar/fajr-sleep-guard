@@ -3,30 +3,22 @@ package com.mhawar.fajrsleepguard;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.window.OnBackInvokedDispatcher;
-
-import java.util.Locale;
 
 public class LockActivity extends Activity {
     public static volatile boolean isActive = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private Button emergencyBtn;
-    private boolean holding = false;
-    private long holdStartMs = 0L;
-    private long lastInteractionMs = 0L;
-    private String activeNightOf = "";
+    private long shownAtMs = 0L;
 
     private final Runnable tickRunnable = new Runnable() {
         @Override
@@ -36,47 +28,13 @@ public class LockActivity extends Activity {
                 return;
             }
             long now = System.currentTimeMillis();
-            SleepScheduleStore.NightWindow w = SleepScheduleStore.getActiveWindow(LockActivity.this, now);
-            if (w == null) {
-                finish();
-                return;
-            }
-            activeNightOf = w.nightOf;
-            SleepScheduleStore.EmergencyConfig em = SleepScheduleStore.getEmergencyConfig(LockActivity.this);
-            int usesLeft = SleepScheduleStore.getUsesRemaining(LockActivity.this, activeNightOf, em.maxUsesPerNight);
-
-            if (holding) {
-                long heldMs = now - holdStartMs;
-                int heldSec = (int) (heldMs / 1000L);
-                if (heldSec >= em.maxGrantSec) {
-                    completeHold(em.maxGrantSec);
+            if (now - shownAtMs > 3000L) {
+                if (LockController.turnScreenOffNow(LockActivity.this)) {
+                    finish();
                     return;
                 }
-                emergencyBtn.setEnabled(true);
-                emergencyBtn.setText(String.format(Locale.US, "%d:%02d / %d:%02d",
-                        heldSec / 60, heldSec % 60, em.maxGrantSec / 60, em.maxGrantSec % 60));
-            } else {
-                if (usesLeft <= 0) {
-                    emergencyBtn.setEnabled(false);
-                    emergencyBtn.setText("");
-                    emergencyBtn.setVisibility(View.INVISIBLE);
-                    if (LockController.turnScreenOffNow(LockActivity.this)) {
-                        finish();
-                        return;
-                    }
-                } else {
-                    emergencyBtn.setVisibility(View.VISIBLE);
-                    emergencyBtn.setEnabled(true);
-                    emergencyBtn.setText("Hold for Emergency");
-                    if (now - lastInteractionMs > 4000L) {
-                        if (LockController.turnScreenOffNow(LockActivity.this)) {
-                            finish();
-                            return;
-                        }
-                    }
-                }
             }
-            handler.postDelayed(this, 100L);
+            handler.postDelayed(this, 250L);
         }
     };
 
@@ -102,77 +60,27 @@ public class LockActivity extends Activity {
                         | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         );
 
-        emergencyBtn = new Button(this);
-        emergencyBtn.setText("Hold for Emergency");
-        emergencyBtn.setAllCaps(false);
-        emergencyBtn.setTextColor(Color.parseColor("#555555"));
-        emergencyBtn.setTextSize(15f);
-        emergencyBtn.setPadding(64, 36, 64, 36);
-
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#0A0A0A"));
-        bg.setStroke(2, Color.parseColor("#1F1F1F"));
-        bg.setCornerRadius(999f);
-        emergencyBtn.setBackground(bg);
+        TextView msg = new TextView(this);
+        msg.setText(SleepScheduleStore.getLockMessage(this));
+        msg.setTextColor(Color.parseColor("#444444"));
+        msg.setTextSize(18f);
+        msg.setGravity(Gravity.CENTER);
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER
         );
-        root.addView(emergencyBtn, lp);
-
-        root.setOnTouchListener((v, ev) -> {
-            lastInteractionMs = System.currentTimeMillis();
-            return false;
-        });
-
-        emergencyBtn.setOnTouchListener((v, ev) -> {
-            lastInteractionMs = System.currentTimeMillis();
-            int action = ev.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                SleepScheduleStore.EmergencyConfig em = SleepScheduleStore.getEmergencyConfig(this);
-                int left = SleepScheduleStore.getUsesRemaining(this, activeNightOf, em.maxUsesPerNight);
-                if (left > 0 && !holding) {
-                    holding = true;
-                    holdStartMs = System.currentTimeMillis();
-                    emergencyBtn.setTextColor(Color.parseColor("#CCCCCC"));
-                }
-                return true;
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                if (holding) {
-                    int heldSec = (int) Math.round((System.currentTimeMillis() - holdStartMs) / 1000.0);
-                    completeHold(heldSec);
-                }
-                return true;
-            }
-            return false;
-        });
-
+        root.addView(msg, lp);
         setContentView(root);
-        lastInteractionMs = System.currentTimeMillis();
-    }
-
-    private void completeHold(int heldSec) {
-        holding = false;
-        emergencyBtn.setTextColor(Color.parseColor("#555555"));
-        emergencyBtn.setText("Hold for Emergency");
-        SleepScheduleStore.EmergencyConfig em = SleepScheduleStore.getEmergencyConfig(this);
-        if (heldSec >= em.minHoldSec && !activeNightOf.isEmpty()) {
-            long granted = SleepScheduleStore.grantEmergencyUnlock(this, activeNightOf, heldSec, em);
-            if (granted > 0) {
-                finish();
-                return;
-            }
-        }
-        lastInteractionMs = System.currentTimeMillis();
+        shownAtMs = System.currentTimeMillis();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         isActive = true;
-        lastInteractionMs = System.currentTimeMillis();
+        shownAtMs = System.currentTimeMillis();
         handler.removeCallbacks(tickRunnable);
         handler.post(tickRunnable);
     }
@@ -180,7 +88,6 @@ public class LockActivity extends Activity {
     @Override
     protected void onPause() {
         isActive = false;
-        holding = false;
         handler.removeCallbacks(tickRunnable);
         super.onPause();
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -196,6 +103,6 @@ public class LockActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // Blocked during sleep lock
+        // Blocked during sleep/morning lock
     }
 }

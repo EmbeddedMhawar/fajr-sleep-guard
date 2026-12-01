@@ -3,9 +3,9 @@ name: fajr-sleep-guard
 description: >-
   Design, deploy, and daily-optimize an automated sleep-consistency and Fajr
   wake-up system across the user's PC and phone. Use when setting up sleep
-  tracking ingestion, pure-black 1:1 proportional lock enforcement on any OS,
-  or running daily sleep optimization from wearable data to always wake up
-  fresh toward Fajr.
+  tracking ingestion, pure-black zero-bypass lock enforcement on any OS,
+  morning wake confirmation (30s grace then 1h block), or daily sleep
+  optimization from wearable data to always wake up fresh toward Fajr.
 ---
 
 # Fajr Sleep Guard
@@ -46,8 +46,8 @@ Present the recommended contract below and ask whether to **use defaults (editab
 - **Bedtime Goal (Isha-to-Fajr Maximization):** Maximize sleep between `Isha + 30 min` and `Fajr - 10 min`, using the user's data-derived optimal duration (or `7h 50m–8h 30m` ceiling in winter). In summer when nights shrink, sleep anchors right after Isha.
 - **1-Hour Pre-Sleep Screen Lock:** PC and phone lock **1 hour before desired sleep time** (`pre_sleep_lock_min = 60`, never earlier than `Isha + 30 min`).
 - **Effortless Gradual Shift:** Step circadian onset and wake earlier gradually (`~20–30 min/day`) based on real sleep data—never an abrupt multi-hour jump.
-- **Pure-Black Single-Button Lock (Phone & PC):** Right at lock time, screens go **off / pure black** showing only **one button** for emergency unlock.
-- **1:1 Proportional Emergency Unlock:** Holding the single button earns **1 second per 1 second held** (min `3s`, **max `10 min`**), **max `2` uses per night**. Releasing resets the hold and starts the earned countdown; when expired, screens lock again until wake time. Incoming phone calls and alarms always ring through.
+- **Pure-Black Zero-Bypass Lock (Phone & PC):** Right at lock time, screens go **off / pure black** showing only `"you're free enjoy"` with **no emergency button**.
+- **Morning Wake Flow (Phone & PC):** At wake time, the alarm/screen displays one button **`"I have woken up"`**. Tapping it grants **30 seconds** of usage, then locks **both Phone and PC** with the pure-black `"you're free enjoy"` screen for **1 hour** before unlocking for the day. Incoming phone calls and alarms always ring through.
 
 ### Step 2: Probe Environment
 

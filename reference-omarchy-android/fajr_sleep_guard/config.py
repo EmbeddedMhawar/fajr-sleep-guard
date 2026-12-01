@@ -29,12 +29,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_daily_shift_min": 30,    # gradual step earlier per day (wake & bedtime)
     "adb_serial": "any",
     "android_package": "com.mhawar.fajrsleepguard",
-    "emergency": {
-        "ratio": 1.0,
-        "min_hold_sec": 3,
-        "max_grant_sec": 600,     # 10 min max
-        "max_uses_per_night": 2,
-    },
+    "lock_message": "you're free enjoy",
+    "wake_button_label": "I have woken up",
+    "post_wake_grace_sec": 30,
+    "post_wake_block_min": 60,
 }
 
 
@@ -68,7 +66,7 @@ def load_config() -> dict[str, Any]:
     merged = dict(DEFAULT_CONFIG)
     merged.update(cfg)
     if isinstance(cfg.get("emergency"), dict):
-        em = dict(DEFAULT_CONFIG["emergency"])
+        em = dict(DEFAULT_CONFIG.get("emergency") or {})
         em.update(cfg["emergency"])
         merged["emergency"] = em
     return merged

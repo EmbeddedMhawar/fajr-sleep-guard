@@ -70,6 +70,10 @@ public class MainActivity extends Activity {
             LockController.showLockScreen(this);
         });
 
+        addBtn(layout, "Test Wake Flow (30s grace -> 1h block)", v -> {
+            startActivity(new Intent(this, FajrAlarmActivity.class));
+        });
+
         scroll.addView(layout);
         setContentView(scroll);
     }
@@ -107,17 +111,21 @@ public class MainActivity extends Activity {
 
         StringBuilder sb = new StringBuilder();
         if (next != null) {
-            SleepScheduleStore.EmergencyConfig em = SleepScheduleStore.getEmergencyConfig(this);
-            int left = SleepScheduleStore.getUsesRemaining(this, next.nightOf, em.maxUsesPerNight);
             sb.append("Night: ").append(next.nightOf).append("\n")
               .append("Bedtime lock: ").append(fmt.format(new Date(next.bedtimeMs))).append("\n")
-              .append("Fajr wake alarm: ").append(fmt.format(new Date(next.wakeAtMs))).append("\n")
-              .append("Emergency holds left: ").append(left).append("/").append(em.maxUsesPerNight).append("\n\n");
+              .append("Fajr wake alarm: ").append(fmt.format(new Date(next.wakeAtMs))).append("\n");
         } else {
             List<SleepScheduleStore.NightWindow> all = SleepScheduleStore.loadWindows(this);
-            sb.append("Loaded windows: ").append(all.size()).append("\n\n");
+            sb.append("Loaded windows: ").append(all.size()).append("\n");
         }
-        sb.append("Device Admin: ").append(adminOk ? "ENABLED" : "needed").append("\n")
+        long graceLeft = SleepScheduleStore.getGraceRemainingSec(this, now);
+        long blockLeft = SleepScheduleStore.getMorningBlockRemainingSec(this, now);
+        if (graceLeft > 0) {
+            sb.append("Morning 30s grace left: ").append(graceLeft).append("s\n");
+        } else if (blockLeft > 0) {
+            sb.append("Morning 1h block left: ").append(blockLeft / 60).append("m ").append(blockLeft % 60).append("s\n");
+        }
+        sb.append("\nDevice Admin: ").append(adminOk ? "ENABLED" : "needed").append("\n")
           .append("Overlay Permission: ").append(overlayOk ? "ENABLED" : "needed").append("\n")
           .append("Battery Unrestricted: ").append(batteryOk ? "ENABLED" : "needed");
         statusView.setText(sb.toString());

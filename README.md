@@ -9,8 +9,8 @@ Give `skills/fajr-sleep-guard/SKILL.md` to your AI coding agent (Antigravity, Cl
 1. **Defaults or Custom:** The agent presents the system defaults (modifiable anytime via `config.json`) or lets you customize from scratch:
    - **Wake target:** `Fajr - 10 min` with auto-scheduled alarm.
    - **Bedtime goal:** Maximize sleep between `Isha + 30 min` and `Fajr - 10 min`, stepping earlier gradually (`15–20 min/night`) from your recent sleep data.
-   - **Pure-black single-button lock (PC & Phone):** At bedtime, screens go off / pure black with one button.
-   - **1:1 proportional emergency unlock:** Holding the button earns 1 second of usage per 1 second held (3s min, 10 min max), up to **2 uses per night**.
+   - **Pure-black zero-bypass lock (PC & Phone):** At bedtime, screens go off / pure black showing only `"you're free enjoy"`.
+   - **Morning wake flow (PC & Phone):** Tap `"I have woken up"` for **30 seconds** of usage, followed by a **1-hour** pure-black morning block on both devices.
 2. **Environment Probe:** Your agent detects your PC OS (Linux, macOS, Windows), phone OS (Android, iOS), sleep tracker (Zepp Life, Health Connect, Apple Health, Garmin, etc.), and city/prayer method, then generates and installs the matching adapters.
 
 ## Reference Implementation (`reference-omarchy-android/`)
@@ -19,5 +19,5 @@ Includes a complete working implementation for **Omarchy / Hyprland (`brightness
 
 - `bin/fajr-sleep-sync`: Pulls delta sleep history via `adb-wifi-ensure`, updates `schedule.json`, and pushes it to Android.
 - `bin/fajr-sleep-guard`: Pure-black fullscreen Wayland overlay + `brightnessctl set 0` daemon (`systemd --user`).
-- `bin/fajr-sleep-status`: Shows tonight's Isha/Bedtime/Wake/Fajr window and emergency state.
-- `reference-omarchy-android/android-app/`: Native Android APK enforcing pure-black screen-off lock, 1:1 proportional hold, and `Fajr - 10 min` wake alarm.
+- `bin/fajr-sleep-status`: Shows tonight's Isha/Bedtime/Wake/Fajr window and guard state.
+- `reference-omarchy-android/android-app/`: Native Android APK enforcing pure-black screen-off lock (`"you're free enjoy"`), `"I have woken up"` confirmation (`30s` grace → `1h` morning block), and Fajr wake alarm.

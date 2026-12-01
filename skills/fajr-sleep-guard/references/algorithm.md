@@ -16,12 +16,10 @@
   "max_target_sleep_min": 510,
   "min_target_sleep_min": 360,
   "max_daily_shift_min": 25,
-  "emergency": {
-    "ratio": 1.0,
-    "min_hold_sec": 3,
-    "max_grant_sec": 600,
-    "max_uses_per_night": 2
-  }
+  "lock_message": "you're free enjoy",
+  "wake_button_label": "I have woken up",
+  "post_wake_grace_sec": 30,
+  "post_wake_block_min": 60
 }
 ```
 
@@ -71,16 +69,14 @@ Given tonight's `isha_dt` and tomorrow morning's `fajr_dt`:
 
 ---
 
-## 4. 1:1 Proportional Emergency Hold State Machine
+## 4. Zero-Bypass Lock & Morning Wake Flow
 
 Shared identically by PC and Phone adapters:
-- **State per night (`night_of`):** `uses_remaining = 2` (reset when transitioning past `wake_at`), `unlocked_until = null`.
-- **Locked state** (`now in [bedtime, wake_at)` and `(unlocked_until is null or now >= unlocked_until)`):
-  - Screen is off / pure black (`brightness = 0` or `lockNow()`).
-  - If `uses_remaining == 0`: button is disabled (pure black screen; on PC brightness returns to `0` within `2s`).
-  - If `uses_remaining > 0`: holding the single button starts `hold_ms` timer (`min_hold_sec = 3s`, `max_grant_sec = 600s`).
-    - On release (or reaching `600s`):
-      - If `hold_sec < min_hold_sec`: reset `hold_sec = 0`, do NOT consume a use, turn screen off.
-      - Else: `grant = min(int(hold_sec), 600)`, `uses_remaining -= 1`, `unlocked_until = now + grant`, dismiss lock overlay / restore normal brightness.
-- **When `unlocked_until` expires** (and still `< wake_at`): immediately re-lock and turn screen off/black.
-- **When `now >= wake_at`**: end sleep lock, restore brightness, fire Fajr alarm (phone).
+- **Nighttime Lock (`now in [bedtime, wake_at)`):**
+  - Screen is off / pure black (`brightness = 0` or `lockNow()`) displaying only `"you're free enjoy"` (`lock_message`), with **no emergency unlock button**.
+- **Morning Confirmation (`now >= wake_at`):**
+  - Displays one button: **`"I have woken up"`** (`wake_button_label`), ringing the alarm on the phone.
+- **Post-Wake Grace & 1-Hour Block (Both Phone & PC):**
+  - Confirming `"I have woken up"` sets `grace_until = now + 30s` and `morning_block_until = grace_until + 60 min` (synced between Phone and PC).
+  - During `[now, grace_until)`: both devices are unlocked for **30 seconds**.
+  - During `[grace_until, morning_block_until)`: both devices lock again with the pure-black `"you're free enjoy"` screen / screen-off for **1 hour**, then unlock for the day.

@@ -20,18 +20,14 @@ import java.util.List;
 
 public final class SleepScheduleStore {
     private static final String PREFS = "fsg_prefs";
-    private static final String KEY_NIGHT_OF = "night_of";
-    private static final String KEY_USES_LEFT = "uses_left";
-    private static final String KEY_UNLOCKED_UNTIL = "unlocked_until_ms";
     private static final String KEY_TEST_UNTIL = "test_until_ms";
     private static final String KEY_ALARM_RINGING = "alarm_ringing";
+    private static final String KEY_WAKE_NIGHT_OF = "wake_night_of";
+    private static final String KEY_GRACE_UNTIL = "grace_until_ms";
+    private static final String KEY_MORNING_BLOCK_UNTIL = "morning_block_until_ms";
 
-    public static final class EmergencyConfig {
-        public double ratio = 1.0;
-        public int minHoldSec = 3;
-        public int maxGrantSec = 600;
-        public int maxUsesPerNight = 2;
-    }
+    public static final int DEFAULT_POST_WAKE_GRACE_SEC = 30;
+    public static final int DEFAULT_POST_WAKE_BLOCK_MIN = 60;
 
     public static final class NightWindow {
         public String nightOf;
@@ -52,6 +48,33 @@ public final class SleepScheduleStore {
                 copyFile(src, new File(ctx.getFilesDir(), name));
             }
         }
+        syncWakeEventFromExternal(ctx);
+    }
+
+    private static void syncWakeEventFromExternal(Context ctx) {
+        File extDir = ctx.getExternalFilesDir(null);
+        if (extDir == null) return;
+        File f = new File(extDir, "wake_event.json");
+        if (!f.exists() || f.length() == 0) return;
+        String raw = readFile(f);
+        if (raw == null) return;
+        try {
+            JSONObject o = new JSONObject(raw);
+            String nightOf = o.optString("night_of", "");
+            long graceUntil = o.optLong("grace_until_ms", 0L);
+            long blockUntil = o.optLong("morning_block_until_ms", 0L);
+            if (!nightOf.isEmpty() && blockUntil > 0L) {
+                SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                long existingBlock = sp.getLong(KEY_MORNING_BLOCK_UNTIL, 0L);
+                if (!nightOf.equals(sp.getString(KEY_WAKE_NIGHT_OF, "")) || blockUntil > existingBlock) {
+                    sp.edit()
+                            .putString(KEY_WAKE_NIGHT_OF, nightOf)
+                            .putLong(KEY_GRACE_UNTIL, graceUntil)
+                            .putLong(KEY_MORNING_BLOCK_UNTIL, blockUntil)
+                            .apply();
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     private static void copyFile(File src, File dst) {
@@ -92,22 +115,34 @@ public final class SleepScheduleStore {
         }
     }
 
-    public static EmergencyConfig getEmergencyConfig(Context ctx) {
-        EmergencyConfig em = new EmergencyConfig();
+    public static int getPostWakeGraceSec(Context ctx) {
         try {
-            String raw = readJsonText(ctx, "schedule.json");
+            String raw = readJsonText(ctx, "config.json");
             if (raw != null) {
-                JSONObject root = new JSONObject(raw);
-                JSONObject e = root.optJSONObject("emergency");
-                if (e != null) {
-                    em.ratio = e.optDouble("ratio", 1.0);
-                    em.minHoldSec = e.optInt("min_hold_sec", 3);
-                    em.maxGrantSec = e.optInt("max_grant_sec", 600);
-                    em.maxUsesPerNight = e.optInt("max_uses_per_night", 2);
-                }
+                return new JSONObject(raw).optInt("post_wake_grace_sec", DEFAULT_POST_WAKE_GRACE_SEC);
             }
         } catch (Exception ignored) {}
-        return em;
+        return DEFAULT_POST_WAKE_GRACE_SEC;
+    }
+
+    public static int getPostWakeBlockMin(Context ctx) {
+        try {
+            String raw = readJsonText(ctx, "config.json");
+            if (raw != null) {
+                return new JSONObject(raw).optInt("post_wake_block_min", DEFAULT_POST_WAKE_BLOCK_MIN);
+            }
+        } catch (Exception ignored) {}
+        return DEFAULT_POST_WAKE_BLOCK_MIN;
+    }
+
+    public static String getLockMessage(Context ctx) {
+        try {
+            String raw = readJsonText(ctx, "config.json");
+            if (raw != null) {
+                return new JSONObject(raw).optString("lock_message", "you're free enjoy");
+            }
+        } catch (Exception ignored) {}
+        return "you're free enjoy";
     }
 
     public static List<NightWindow> loadWindows(Context ctx) {
@@ -144,7 +179,8 @@ public final class SleepScheduleStore {
         String tzId = "Africa/Casablanca";
         int wakeOffsetMin = 10;
         int ishaWindDownMin = 30;
-        int maxSleepMin = 510;
+        int maxSleepMin = 470;
+        int preLockMin = 60;
         try {
             String cfgRaw = readJsonText(ctx, "config.json");
             if (cfgRaw != null) {
@@ -155,6 +191,7 @@ public final class SleepScheduleStore {
                 wakeOffsetMin = cfg.optInt("wake_offset_before_fajr_min", wakeOffsetMin);
                 ishaWindDownMin = cfg.optInt("isha_wind_down_min", ishaWindDownMin);
                 maxSleepMin = cfg.optInt("max_target_sleep_min", maxSleepMin);
+                preLockMin = cfg.optInt("pre_sleep_lock_min", preLockMin);
             }
         } catch (Exception ignored) {}
 
@@ -169,19 +206,18 @@ public final class SleepScheduleStore {
             long fajrMs = morning[0];
             long wakeMs = fajrMs - wakeOffsetMin * 60_000L;
             long earliestBed = ishaMs + ishaWindDownMin * 60_000L;
-            long ceilingBed = wakeMs - maxSleepMin * 60_000L;
+            long desiredSleep = Math.max(earliestBed, wakeMs - maxSleepMin * 60_000L);
             NightWindow w = new NightWindow();
             w.nightOf = nd.toString();
             w.ishaMs = ishaMs;
             w.fajrMs = fajrMs;
             w.wakeAtMs = wakeMs;
-            w.bedtimeMs = Math.max(earliestBed, ceilingBed);
+            w.bedtimeMs = Math.max(earliestBed, desiredSleep - preLockMin * 60_000L);
             list.add(w);
         }
         return list;
     }
 
-    /** Returns [fajrUtcMs, ishaUtcMs] matching Morocco Method 21 (19 deg / 17 deg). */
     private static long[] computeSolarTwilightEpoch(LocalDate date, double lat, double lon) {
         int a = (14 - date.getMonthValue()) / 12;
         int y = date.getYear() + 4800 - a;
@@ -219,24 +255,78 @@ public final class SleepScheduleStore {
         return Math.toDegrees(Math.acos(cosH)) / 15.0;
     }
 
-    public static NightWindow getActiveWindow(Context ctx, long nowMs) {
+    public static void confirmWokenUp(Context ctx) {
+        long now = System.currentTimeMillis();
+        int graceSec = getPostWakeGraceSec(ctx);
+        int blockMin = getPostWakeBlockMin(ctx);
+        long graceUntil = now + graceSec * 1000L;
+        long blockUntil = graceUntil + blockMin * 60_000L;
+
+        NightWindow current = getMostRecentPastWakeWindow(ctx, now);
+        String nightOf = current != null ? current.nightOf : LocalDate.now().minusDays(1).toString();
+
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        long testUntil = sp.getLong(KEY_TEST_UNTIL, 0L);
-        if (nowMs < testUntil) {
-            NightWindow tw = new NightWindow();
-            tw.nightOf = "test-" + LocalDate.now().toString();
-            tw.bedtimeMs = nowMs - 60_000L;
-            tw.wakeAtMs = testUntil;
-            tw.fajrMs = testUntil;
-            tw.ishaMs = nowMs - 120_000L;
-            return tw;
-        }
+        sp.edit()
+                .putString(KEY_WAKE_NIGHT_OF, nightOf)
+                .putLong(KEY_GRACE_UNTIL, graceUntil)
+                .putLong(KEY_MORNING_BLOCK_UNTIL, blockUntil)
+                .apply();
+
+        writeWakeEventExternal(ctx, nightOf, now, graceUntil, blockUntil);
+    }
+
+    private static void writeWakeEventExternal(Context ctx, String nightOf, long wokenMs, long graceUntilMs, long blockUntilMs) {
+        File extDir = ctx.getExternalFilesDir(null);
+        if (extDir == null) return;
+        try {
+            extDir.mkdirs();
+            JSONObject o = new JSONObject();
+            o.put("night_of", nightOf);
+            o.put("woken_at_ms", wokenMs);
+            o.put("grace_until_ms", graceUntilMs);
+            o.put("morning_block_until_ms", blockUntilMs);
+            File out = new File(extDir, "wake_event.json");
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                fos.write((o.toString(2) + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static NightWindow getMostRecentPastWakeWindow(Context ctx, long nowMs) {
+        NightWindow best = null;
         for (NightWindow w : loadWindows(ctx)) {
-            if (nowMs >= w.bedtimeMs && nowMs < w.wakeAtMs) {
-                return w;
+            if (w.wakeAtMs <= nowMs && (best == null || w.wakeAtMs > best.wakeAtMs)) {
+                best = w;
             }
         }
-        return null;
+        return best;
+    }
+
+    public static boolean isLockActive(Context ctx, long nowMs) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (nowMs < sp.getLong(KEY_TEST_UNTIL, 0L)) {
+            return true;
+        }
+        // 1. Sleep timeframe [bedtime, wake_at)
+        for (NightWindow w : loadWindows(ctx)) {
+            if (nowMs >= w.bedtimeMs && nowMs < w.wakeAtMs) {
+                return true;
+            }
+        }
+        // 2. Morning post-wake flow: 30s grace -> 1h block
+        long graceUntil = sp.getLong(KEY_GRACE_UNTIL, 0L);
+        long blockUntil = sp.getLong(KEY_MORNING_BLOCK_UNTIL, 0L);
+        return nowMs >= graceUntil && nowMs < blockUntil;
+    }
+
+    public static boolean isAwaitingWakeConfirm(Context ctx, long nowMs) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String wokenNight = sp.getString(KEY_WAKE_NIGHT_OF, "");
+        NightWindow recent = getMostRecentPastWakeWindow(ctx, nowMs);
+        if (recent == null) return false;
+        if (recent.nightOf.equals(wokenNight)) return false;
+        // Within 4 hours after wake_at if user hasn't tapped "I have woken up" yet
+        return nowMs >= recent.wakeAtMs && nowMs < recent.wakeAtMs + 4 * 3600_000L;
     }
 
     public static NightWindow getNextWakeWindow(Context ctx, long nowMs) {
@@ -249,49 +339,9 @@ public final class SleepScheduleStore {
         return best;
     }
 
-    public static void ensureNightState(Context ctx, String nightOf, int maxUses) {
-        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        if (!nightOf.equals(sp.getString(KEY_NIGHT_OF, ""))) {
-            sp.edit()
-                    .putString(KEY_NIGHT_OF, nightOf)
-                    .putInt(KEY_USES_LEFT, maxUses)
-                    .putLong(KEY_UNLOCKED_UNTIL, 0L)
-                    .apply();
-        }
-    }
-
-    public static int getUsesRemaining(Context ctx, String nightOf, int maxUses) {
-        ensureNightState(ctx, nightOf, maxUses);
-        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_USES_LEFT, maxUses);
-    }
-
-    public static boolean isInEmergencyUnlock(Context ctx, String nightOf, long nowMs, int maxUses) {
-        ensureNightState(ctx, nightOf, maxUses);
-        long until = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_UNLOCKED_UNTIL, 0L);
-        return nowMs < until;
-    }
-
-    public static long grantEmergencyUnlock(Context ctx, String nightOf, int heldSec, EmergencyConfig em) {
-        ensureNightState(ctx, nightOf, em.maxUsesPerNight);
-        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        int left = sp.getInt(KEY_USES_LEFT, em.maxUsesPerNight);
-        if (left <= 0 || heldSec < em.minHoldSec) return 0L;
-        int grantSec = Math.min(em.maxGrantSec, Math.max(1, (int) Math.round(heldSec * em.ratio)));
-        long until = System.currentTimeMillis() + grantSec * 1000L;
-        sp.edit()
-                .putInt(KEY_USES_LEFT, left - 1)
-                .putLong(KEY_UNLOCKED_UNTIL, until)
-                .apply();
-        return grantSec;
-    }
-
     public static void startTestLock(Context ctx, int seconds) {
         long until = System.currentTimeMillis() + seconds * 1000L;
-        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        sp.edit()
-                .putLong(KEY_TEST_UNTIL, until)
-                .putString(KEY_NIGHT_OF, "")
-                .apply();
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_TEST_UNTIL, until).apply();
     }
 
     public static void clearTestLock(Context ctx) {
@@ -304,5 +354,19 @@ public final class SleepScheduleStore {
 
     public static boolean isAlarmRinging(Context ctx) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ALARM_RINGING, false);
+    }
+
+    public static long getMorningBlockRemainingSec(Context ctx, long nowMs) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        long graceUntil = sp.getLong(KEY_GRACE_UNTIL, 0L);
+        long blockUntil = sp.getLong(KEY_MORNING_BLOCK_UNTIL, 0L);
+        if (nowMs < graceUntil) return 0L;
+        return Math.max(0L, (blockUntil - nowMs) / 1000L);
+    }
+
+    public static long getGraceRemainingSec(Context ctx, long nowMs) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        long graceUntil = sp.getLong(KEY_GRACE_UNTIL, 0L);
+        return Math.max(0L, (graceUntil - nowMs) / 1000L);
     }
 }
