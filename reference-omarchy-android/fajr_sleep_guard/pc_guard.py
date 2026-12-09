@@ -5,9 +5,12 @@ from __future__ import annotations
 import ctypes
 import datetime as dt
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -69,11 +72,31 @@ def _brightness_max() -> int:
     return 100
 
 
-def _brightness_set(value: str | int) -> None:
+def _brightness_set(value: str | int) -> bool:
     try:
-        subprocess.run(["brightnessctl", "-q", "set", str(value)], check=False, timeout=3)
+        r = subprocess.run(["brightnessctl", "-q", "set", str(value)], capture_output=True, timeout=3)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def _dpms_off() -> None:
+    try:
+        subprocess.run(["hyprctl", "dispatch", "dpms", "off"], capture_output=True, timeout=2)
     except Exception:
         pass
+
+
+def _find_alarm_sound() -> str | None:
+    candidates = [
+        Path.home() / ".local/share/fajr-alarm/alarm.wav",
+        Path("/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"),
+        Path("/usr/share/sounds/freedesktop/stereo/bell.oga"),
+    ]
+    for c in candidates:
+        if c.exists() and c.stat().st_size > 0:
+            return str(c)
+    return None
 
 
 def _first_adb_device() -> str | None:
@@ -137,6 +160,11 @@ class SleepLockDaemon:
         self.saved_brightness: int | None = None
         self.last_peek_mono = 0.0
         self.last_adb_poll_mono = 0.0
+        self.last_dim_attempt_mono = 0.0
+        self.alarm_proc: subprocess.Popen[bytes] | None = None
+        self.alarm_started_mono = 0.0
+        self.saved_volume: str | None = None
+        self.saved_muted: bool | None = None
 
         self._load_css()
         self._ensure_schedule()
@@ -333,6 +361,62 @@ class SleepLockDaemon:
             return "black"
         return None
 
+    def _start_pc_alarm(self) -> None:
+        if self.alarm_proc is not None and self.alarm_proc.poll() is None:
+            return
+        sound = _find_alarm_sound()
+        if not sound:
+            return
+        try:
+            r = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], capture_output=True, text=True, timeout=2)
+            if r.returncode == 0:
+                parts = r.stdout.strip().split()
+                if len(parts) >= 2:
+                    self.saved_volume = parts[1]
+                self.saved_muted = "[MUTED]" in r.stdout
+            subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], capture_output=True, timeout=2)
+            subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "1.0"], capture_output=True, timeout=2)
+        except Exception:
+            pass
+
+        for cmd in (
+            ["mpv", "--no-video", "--no-terminal", "--loop=inf", "--volume=100", sound],
+            ["ffplay", "-nodisp", "-autoexit", "-loop", "0", "-loglevel", "quiet", sound],
+            ["pw-play", sound],
+        ):
+            try:
+                self.alarm_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.alarm_started_mono = time.monotonic()
+                return
+            except FileNotFoundError:
+                continue
+
+    def _stop_pc_alarm(self) -> None:
+        if self.alarm_proc is not None:
+            try:
+                if self.alarm_proc.poll() is None:
+                    self.alarm_proc.send_signal(signal.SIGTERM)
+                    self.alarm_proc.wait(timeout=2)
+            except Exception:
+                try:
+                    self.alarm_proc.kill()
+                except Exception:
+                    pass
+            self.alarm_proc = None
+
+        if self.saved_volume is not None:
+            try:
+                subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", self.saved_volume], capture_output=True, timeout=2)
+            except Exception:
+                pass
+            self.saved_volume = None
+        if self.saved_muted is not None:
+            try:
+                subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if self.saved_muted else "0"], capture_output=True, timeout=2)
+            except Exception:
+                pass
+            self.saved_muted = None
+
     def _enter_lock(self, mode: str, lock_msg: str, wake_label: str) -> None:
         st = self._load_guard_state()
         if not self.is_locked:
@@ -348,13 +432,21 @@ class SleepLockDaemon:
 
         self.is_locked = True
         self.last_peek_mono = time.monotonic() if mode == "wake" else 0.0
-        _brightness_set("25%" if mode == "wake" else 0)
+        self.last_dim_attempt_mono = time.monotonic()
+        if mode == "wake":
+            _brightness_set("25%")
+            self._start_pc_alarm()
+        else:
+            self._stop_pc_alarm()
+            if not _brightness_set(0):
+                _dpms_off()
         self._build_windows(mode, lock_msg, wake_label)
 
     def _exit_lock(self) -> None:
         if not self.is_locked:
             return
         self.is_locked = False
+        self._stop_pc_alarm()
         self._destroy_windows()
         restore = self.saved_brightness
         if restore is None or restore <= 0:
@@ -384,11 +476,18 @@ class SleepLockDaemon:
                     cfg.get("wake_button_label", "I have woken up"),
                 )
 
-            # Drop backlight to 0 after idle during black lock (keep subtle 25% when awaiting wake click)
-            if self.mode == "black" and (time.monotonic() - self.last_peek_mono > 2.5):
-                cur_b = _brightness_get()
-                if cur_b is None or cur_b > 0:
-                    _brightness_set(0)
+            if self.mode == "wake":
+                # Auto-silence PC alarm after 10 minutes if nobody is at the PC
+                if self.alarm_proc is not None and (time.monotonic() - self.alarm_started_mono > 600.0):
+                    self._stop_pc_alarm()
+            elif self.mode == "black":
+                now_m = time.monotonic()
+                if (now_m - self.last_peek_mono > 2.5) and (now_m - self.last_dim_attempt_mono > 2.0):
+                    self.last_dim_attempt_mono = now_m
+                    cur_b = _brightness_get()
+                    if cur_b is None or cur_b > 0:
+                        if not _brightness_set(0):
+                            _dpms_off()
         except Exception as exc:
             print(f"[pc_guard] tick error: {exc}", file=sys.stderr)
         return True
